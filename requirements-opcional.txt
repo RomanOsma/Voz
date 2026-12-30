@@ -1,0 +1,10 @@
+# Solo necesarios si cambias entrada.json a "modo": "propio" (micro con push-to-talk):
+pynput>=1.7                  # detectar la tecla mantenida pulsada
+sounddevice>=0.5             # grabar el microfono (incluye PortAudio en Windows)
+pyperclip>=1.9               # pegar el texto dictado en OpenCode
+faster-whisper>=1.1          # transcribir en CPU (baja el modelo la 1a vez, ~460 MB "small")
+# Y si activas perfiles locales de sintesis:
+kokoro-tts>=0.0.1            # perfil kokoro-alex (local, sin internet, ~330 MB)
+soundfile>=0.13              # kokoro y qwen3
+numpy>=1.26                  # kokoro y qwen3 y push-to-talk
+# qwen-tts                   # perfil qwen-acento-caracter (instalar desde GitHub/Qwen, ~2-4 GB)

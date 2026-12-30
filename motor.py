@@ -1,0 +1,260 @@
+"""Motor de voz local del workspace D:\\proyectos.
+
+Sintesis (TTS): edge (acentos regionales, requiere internet), kokoro (local ligero)
+y qwen3 (local a medida, acento y caracter por instruccion).
+Transcripcion (STT): faster-whisper en CPU, bajo demanda y opcional.
+
+Sin secretos en archivos: Edge TTS y los modelos locales no usan claves.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import wave
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+PERFILES_PATH = RAIZ / "perfiles.json"
+ESTADO_PATH = RAIZ / "estado.json"
+MAX_CARACTERES = 550
+
+_MOTORES_CACHE: dict[str, object] = {}
+_CACHE_LOCK = threading.Lock()
+_EDGE_LOCK = threading.Lock()
+
+
+def cargar_perfiles() -> dict:
+    with PERFILES_PATH.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def leer_estado() -> dict:
+    por_defecto = cargar_perfiles()["por_defecto"]
+    estado = {"activado": True, "perfil": por_defecto}
+    if ESTADO_PATH.exists():
+        try:
+            with ESTADO_PATH.open("r", encoding="utf-8") as f:
+                guardado = json.load(f)
+            if isinstance(guardado, dict):
+                if isinstance(guardado.get("activado"), bool):
+                    estado["activado"] = guardado["activado"]
+                if guardado.get("perfil") in cargar_perfiles()["perfiles"]:
+                    estado["perfil"] = guardado["perfil"]
+        except (OSError, ValueError):
+            pass
+    return estado
+
+
+def guardar_estado(estado: dict) -> dict:
+    actual = leer_estado()
+    actual.update({k: v for k, v in estado.items() if k in ("activado", "perfil")})
+    perfiles = cargar_perfiles()["perfiles"]
+    if actual["perfil"] not in perfiles:
+        raise ValueError(f"Perfil desconocido: {actual['perfil']}")
+    temporal = ESTADO_PATH.with_suffix(".tmp")
+    with temporal.open("w", encoding="utf-8") as f:
+        json.dump(actual, f, ensure_ascii=False, indent=2)
+    temporal.replace(ESTADO_PATH)
+    return actual
+
+
+def resolver_perfil(nombre: str | None = None, agente: str | None = None) -> tuple[str, dict]:
+    data = cargar_perfiles()
+    perfiles = data["perfiles"]
+    if nombre is not None:
+        if nombre not in perfiles:
+            raise ValueError(f"Perfil desconocido: {nombre}. Disponibles: {', '.join(perfiles)}")
+        return nombre, perfiles[nombre]
+    if agente and agente in data.get("agentes", {}):
+        elegido = data["agentes"][agente]
+        if elegido in perfiles:
+            return elegido, perfiles[elegido]
+    elegido = leer_estado()["perfil"]
+    return elegido, perfiles[elegido]
+
+
+def limpiar_texto(texto: str, max_caracteres: int = MAX_CARACTERES) -> str:
+    """Deja solo prosa legible: sin codigo, tablas, rutas ni markdown."""
+    if not texto:
+        return ""
+    s = re.sub(r"```.*?```", " ", texto, flags=re.DOTALL)
+    s = re.sub(r"`[^`\n]+`", " ", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"^\s*\|.*\|\s*$", " ", s, flags=re.MULTILINE)
+    s = re.sub(r"^\s{4,}.*$", " ", s, flags=re.MULTILINE)
+    s = re.sub(r"[A-Za-z]:\\[^\s]+", " ", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"^#{1,6}\s*", "", s, flags=re.MULTILINE)
+    s = re.sub(r"^\s*[-*+]\s+", "", s, flags=re.MULTILINE)
+    s = re.sub(r"[*_~>]", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > max_caracteres:
+        corte = s[:max_caracteres]
+        ultimo = max(corte.rfind("."), corte.rfind(","), corte.rfind(";"))
+        if ultimo > max_caracteres // 2:
+            corte = corte[: ultimo + 1]
+        s = corte.rstrip() + "…"
+    return s
+
+
+def humanizar_texto(texto: str) -> str:
+    """Da un ritmo mas conversacional al texto antes de pronunciarlo.
+
+    No inventa ni cambia el contenido: solo quita formulas rigidas y suaviza
+    los signos que hacen que el TTS suene a lectura (dos puntos, guiones).
+    """
+    if not texto:
+        return ""
+    s = re.sub(r"(?<!\d):(?!\d)", ",", texto)
+    s = re.sub(r"[;—–]", ",", s)
+    s = re.sub(r"!{2,}", "!", s)
+    s = re.sub(r"\?{2,}", "?", s)
+    s = re.sub(r"\s*,\s*,+", ", ", s)
+    s = re.sub(
+        r"(?i)^(por supuesto|muy bien|perfecto|excelente|de acuerdo|a continuación|en resumen|claro que sí)[,.:]?\s+",
+        "",
+        s,
+    )
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+async def _sintetizar_edge(texto: str, perfil: dict, salida: Path) -> None:
+    import edge_tts
+
+    comm = edge_tts.Communicate(
+        texto,
+        voice=perfil["voz"],
+        rate=perfil.get("rate", "+0%"),
+        pitch=perfil.get("pitch", "+0Hz"),
+        volume=perfil.get("volume", "+0%"),
+    )
+    with _EDGE_LOCK:
+        await comm.save(str(salida))
+
+
+async def _sintetizar_kokoro(texto: str, perfil: dict, salida: Path) -> None:
+    import soundfile as sf
+    from kokoro import KPipeline
+
+    with _CACHE_LOCK:
+        pipe = _MOTORES_CACHE.get("kokoro")
+        if pipe is None:
+            pipe = KPipeline(lang_code="e")
+            _MOTORES_CACHE["kokoro"] = pipe
+    generator = pipe(texto, voice=perfil.get("voz", "em_alex"), speed=float(perfil.get("speed", 1.0)))
+    chunks = []
+    for _, _, audio in generator:
+        chunks.append(audio)
+    if not chunks:
+        raise RuntimeError("Kokoro no devolvio audio")
+    import numpy as np
+
+    sf.write(str(salida), np.concatenate(chunks), 24000)
+
+
+async def _sintetizar_qwen3(texto: str, perfil: dict, salida: Path) -> None:
+    from qwen_tts import Qwen3TTSModel
+
+    modelo_id = perfil.get("modelo", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
+    device = perfil.get("device", "cpu")
+    clave = f"qwen3:{modelo_id}:{device}"
+    with _CACHE_LOCK:
+        modelo = _MOTORES_CACHE.get(clave)
+        if modelo is None:
+            modelo = Qwen3TTSModel.from_pretrained(modelo_id, device_map=device, dtype="bfloat16" if device != "cpu" else "float32")
+            _MOTORES_CACHE[clave] = modelo
+    instruccion = perfil.get("instruccion", "Habla en español con tono cálido y natural.")
+    wavs, sample_rate = modelo.generate_voice_design(
+        text=texto,
+        language="Spanish",
+        instruct=instruccion,
+    )
+    import soundfile as sf
+
+    sf.write(str(salida), wavs[0], sample_rate)
+
+
+_SINTETIZADORES = {
+    "edge": _sintetizar_edge,
+    "kokoro": _sintetizar_kokoro,
+    "qwen3": _sintetizar_qwen3,
+}
+
+
+async def sintetizar(texto: str, perfil: dict, salida: Path) -> Path:
+    motor = perfil.get("motor")
+    if motor not in _SINTETIZADORES:
+        raise ValueError(f"Motor de voz desconocido: {motor}")
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    await _SINTETIZADORES[motor](texto, perfil, salida)
+    return salida
+
+
+def sintetizar_sync(texto: str, perfil: dict, salida: Path) -> Path:
+    return asyncio.run(sintetizar(texto, perfil, salida))
+
+
+def reproducir(ruta: Path | str) -> None:
+    ruta = str(Path(ruta).resolve())
+    if sys.platform == "win32":
+        # winsound.PlaySound acepta MP3 sin error pero no lo hace sonar en este
+        # equipo; el reproductor nativo de Windows (WPF) sí lo reproduce.
+        import subprocess
+
+        helper = Path(__file__).resolve().parent / "reproducir.ps1"
+        if helper.exists():
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(helper), "-Ruta", ruta],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if res.returncode == 0:
+                return
+        import winsound
+
+        winsound.PlaySound(ruta, winsound.SND_FILENAME)
+    elif sys.platform == "darwin":
+        import subprocess
+
+        subprocess.run(["afplay", ruta], check=True)
+    else:
+        import subprocess
+
+        subprocess.run(["paplay", ruta], check=True)
+
+
+def transcribir(audio: bytes, modelo_nombre: str = "small") -> str:
+    """Transcribe audio WAV/PCM en CPU con faster-whisper (bajo demanda)."""
+    from faster_whisper import WhisperModel
+
+    with _CACHE_LOCK:
+        modelo = _MOTORES_CACHE.get("whisper")
+        if modelo is None:
+            modelo = WhisperModel(modelo_nombre, device="cpu", compute_type="int8")
+            _MOTORES_CACHE["whisper"] = modelo
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        tmp.write(audio)
+        ruta = tmp.name
+    try:
+        with wave.open(ruta, "rb") as wav:
+            canal = wav.getnchannels()
+            ancho = wav.getsampwidth()
+            freq = wav.getframerate()
+            if canal != 1 or ancho != 2:
+                raise ValueError("Se espera WAV mono de 16 bits; convierte el audio antes de enviarlo")
+        segmentos, _ = modelo.transcribe(ruta, language="es", vad_filter=True)
+        return " ".join(seg.text.strip() for seg in segmentos).strip()
+    finally:
+        try:
+            os.unlink(ruta)
+        except OSError:
+            pass

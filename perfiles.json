@@ -1,0 +1,84 @@
+{
+  "por_defecto": "ximena-amiga",
+  "perfiles": {
+    "ximena-amiga": {
+      "motor": "edge",
+      "voz": "es-ES-XimenaNeural",
+      "rate": "-7%",
+      "pitch": "+3Hz",
+      "volume": "+0%",
+      "estilo": "amiga-confianza",
+      "descripcion": "Español de España, chica joven, cercana y con sentido del humor; habla como una amiga con confianza"
+    },
+    "elvira-calida": {
+      "motor": "edge",
+      "voz": "es-ES-ElviraNeural",
+      "rate": "-5%",
+      "pitch": "-2Hz",
+      "volume": "+0%",
+      "descripcion": "Español de España, mujer, tono cálido y pausado"
+    },
+    "alvaro-claro": {
+      "motor": "edge",
+      "voz": "es-ES-AlvaroNeural",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "descripcion": "Español de España, hombre, voz clara y directa"
+    },
+    "dalia-mexicana": {
+      "motor": "edge",
+      "voz": "es-MX-DaliaNeural",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "descripcion": "Español de México, mujer, acento mexicano"
+    },
+    "jorge-mexicano": {
+      "motor": "edge",
+      "voz": "es-MX-JorgeNeural",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "descripcion": "Español de México, hombre, acento mexicano"
+    },
+    "elena-argentina": {
+      "motor": "edge",
+      "voz": "es-AR-ElenaNeural",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "descripcion": "Español de Argentina, mujer, acento rioplatense"
+    },
+    "salome-colombiana": {
+      "motor": "edge",
+      "voz": "es-CO-SalomeNeural",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "volume": "+0%",
+      "descripcion": "Español de Colombia, mujer, acento colombiano"
+    },
+    "kokoro-alex": {
+      "motor": "kokoro",
+      "voz": "em_alex",
+      "speed": 1.0,
+      "descripcion": "Local sin internet, hombre, ligero (~330 MB)"
+    },
+    "qwen-acento-caracter": {
+      "motor": "qwen3",
+      "modelo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "device": "cpu",
+      "instruccion": "Habla en español de España con acento andaluz suave, voz cálida, tono pausado y carácter amable y sereno.",
+      "descripcion": "Local a medida: acento y carácter describibles en lenguaje natural (~2-4 GB, bajo demanda)"
+    }
+  },
+  "agentes": {
+    "teamleader": "ximena-amiga",
+    "explore": "alvaro-claro",
+    "general": "ximena-amiga",
+    "reviewer": "alvaro-claro",
+    "planner": "ximena-amiga",
+    "implementer": "alvaro-claro",
+    "montador": "elena-argentina"
+  }
+}
