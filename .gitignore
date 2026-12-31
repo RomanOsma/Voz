@@ -1,0 +1,13 @@
+# Modelos de voz (gigabytes, nunca se suben a git)
+modelos/
+
+# Estado persistente (generado automáticamente)
+estado.json
+
+# Caché temporal de audio
+*.mp3
+*.wav
+
+# Python
+__pycache__/
+*.pyc

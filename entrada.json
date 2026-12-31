@@ -1,7 +1,7 @@
 {
-  "modo": "hex",
-  "tecla": "f8",
+  "modo": "propio",
+  "tecla": "alt",
   "modelo_whisper": "small",
   "idioma": "es",
-  "nota": "hex = pulsas una tecla en hex, hablas y lo pasas a texto. Para usar micro propio: cambia modo a 'propio' e instala requirements-opcional.txt"
+  "nota": "propio = mantén pulsada la tecla para grabar, suelta para transcribir y enviar. Tecla por defecto: alt izquierda. Instala requirements-opcional.txt y ejecuta micro.bat"
 }

@@ -22,7 +22,10 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent
 PERFILES_PATH = RAIZ / "perfiles.json"
 ESTADO_PATH = RAIZ / "estado.json"
+MODELOS_PATH = RAIZ / "modelos"
 MAX_CARACTERES = 550
+
+HF_CACHE = Path.home() / ".cache" / "huggingface" / "hub"
 
 _MOTORES_CACHE: dict[str, object] = {}
 _CACHE_LOCK = threading.Lock()
@@ -143,10 +146,12 @@ async def _sintetizar_kokoro(texto: str, perfil: dict, salida: Path) -> None:
     import soundfile as sf
     from kokoro import KPipeline
 
+    kokoro_local = MODELOS_PATH / "kokoro" / "cache"
+    repo_id = str(kokoro_local) if kokoro_local.exists() else "hexgrad/Kokoro-82M"
     with _CACHE_LOCK:
         pipe = _MOTORES_CACHE.get("kokoro")
         if pipe is None:
-            pipe = KPipeline(lang_code="e")
+            pipe = KPipeline(lang_code="e", repo_id=repo_id)
             _MOTORES_CACHE["kokoro"] = pipe
     generator = pipe(texto, voice=perfil.get("voz", "em_alex"), speed=float(perfil.get("speed", 1.0)))
     chunks = []
@@ -164,6 +169,9 @@ async def _sintetizar_qwen3(texto: str, perfil: dict, salida: Path) -> None:
 
     modelo_id = perfil.get("modelo", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
     device = perfil.get("device", "cpu")
+    qwen_local = MODELOS_PATH / "qwen3" / "cache"
+    if qwen_local.exists():
+        modelo_id = str(qwen_local)
     clave = f"qwen3:{modelo_id}:{device}"
     with _CACHE_LOCK:
         modelo = _MOTORES_CACHE.get(clave)
@@ -177,8 +185,14 @@ async def _sintetizar_qwen3(texto: str, perfil: dict, salida: Path) -> None:
         instruct=instruccion,
     )
     import soundfile as sf
+    import torch
 
-    sf.write(str(salida), wavs[0], sample_rate)
+    audio = wavs[0]
+    if isinstance(audio, torch.Tensor):
+        audio = audio.cpu().numpy()
+    if audio.ndim > 1:
+        audio = audio.mean(axis=-1)
+    sf.write(str(salida), audio, sample_rate)
 
 
 _SINTETIZADORES = {
@@ -232,29 +246,51 @@ def reproducir(ruta: Path | str) -> None:
         subprocess.run(["paplay", ruta], check=True)
 
 
-def transcribir(audio: bytes, modelo_nombre: str = "small") -> str:
-    """Transcribe audio WAV/PCM en CPU con faster-whisper (bajo demanda)."""
-    from faster_whisper import WhisperModel
+def limpiar_cache() -> dict:
+    """Libera los modelos locales cargados en memoria (Qwen3, Kokoro, Whisper).
 
+    Devuelve cuántos motores se descartaron. Edge TTS no usa cache local, así que
+    no se ve afectado.
+    """
+    import gc
+
+    with _CACHE_LOCK:
+        n = len(_MOTORES_CACHE)
+        _MOTORES_CACHE.clear()
+    gc.collect()
+    return {"liberados": n}
+
+
+def transcribir(audio: bytes, cfg: dict) -> str:
+    """Transcribe audio WAV/PCM en CPU con faster-whisper (bajo demanda).
+
+    cfg debe contener "modelo_whisper" con el nombre del modelo (ej. "small").
+
+    Se lee el WAV desde memoria con soundfile y se pasa como array numpy a
+    faster-whisper, evitando av/PyAV (que fallaba con metadata_errors).
+    """
+    from faster_whisper import WhisperModel
+    import soundfile as sf
+    import io
+    import numpy as np
+
+    modelo_nombre = str(cfg.get("modelo_whisper", "small"))
     with _CACHE_LOCK:
         modelo = _MOTORES_CACHE.get("whisper")
         if modelo is None:
-            modelo = WhisperModel(modelo_nombre, device="cpu", compute_type="int8")
+            modelo = WhisperModel(
+                modelo_nombre, device="cpu", compute_type="int8",
+            )
             _MOTORES_CACHE["whisper"] = modelo
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp.write(audio)
-        ruta = tmp.name
-    try:
-        with wave.open(ruta, "rb") as wav:
-            canal = wav.getnchannels()
-            ancho = wav.getsampwidth()
-            freq = wav.getframerate()
-            if canal != 1 or ancho != 2:
-                raise ValueError("Se espera WAV mono de 16 bits; convierte el audio antes de enviarlo")
-        segmentos, _ = modelo.transcribe(ruta, language="es", vad_filter=True)
-        return " ".join(seg.text.strip() for seg in segmentos).strip()
-    finally:
-        try:
-            os.unlink(ruta)
-        except OSError:
-            pass
+
+    audio_array, sample_rate = sf.read(io.BytesIO(audio))
+    if audio_array.ndim > 1:
+        audio_array = audio_array.mean(axis=1)
+    if audio_array.dtype != np.float32:
+        audio_array = audio_array.astype(np.float32)
+    pico = float(np.abs(audio_array).max())
+    if pico > 1.0:
+        audio_array = audio_array / pico
+
+    segmentos, _ = modelo.transcribe(audio_array, language="es", vad_filter=True)
+    return " ".join(seg.text.strip() for seg in segmentos).strip()

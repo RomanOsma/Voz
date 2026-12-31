@@ -83,11 +83,11 @@ class PruebasMotor(unittest.TestCase):
         self.assertIn("¿vale?", resultado)
         self.assertEqual(motor.humanizar_texto("Las 12:30 están bien"), "Las 12:30 están bien")
 
-    def test_entrada_por_defecto_es_hex(self):
+    def test_entrada_por_defecto_es_propio_con_alt(self):
         with (RAIZ / "entrada.json").open("r", encoding="utf-8") as f:
             cfg = json.load(f)
-        self.assertEqual(cfg["modo"], "hex")
-        self.assertEqual(cfg["tecla"].lower(), "f8")
+        self.assertEqual(cfg["modo"], "propio")
+        self.assertEqual(cfg["tecla"].lower(), "alt")
 
     def test_reproducir_usa_reproductor_nativo_en_windows(self):
         with mock.patch.object(motor.sys, "platform", "win32"), \

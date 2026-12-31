@@ -5,12 +5,33 @@ from __future__ import annotations
 import base64
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+import motor
+
 URL = os.environ.get("VOZ_URL", "http://127.0.0.1:17890")
+RAIZ = Path(__file__).resolve().parent
+
+
+def _estado_local_o_remoto(activado: bool) -> None:
+    """Guarda el estado aunque el servidor no esté arrancado."""
+    try:
+        peticion("POST", "/estado", {"activado": activado})
+    except (urllib.error.URLError, ConnectionError):
+        motor.guardar_estado({"activado": activado})
+
+
+def _ejecutar_bat(nombre: str) -> None:
+    subprocess.run(
+        ["cmd", "/c", str(RAIZ / nombre)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
 
 
 def peticion(metodo: str, ruta: str, datos: dict | None = None) -> dict:
@@ -33,8 +54,10 @@ def main(argv: list[str]) -> int:
             res = peticion("GET", "/estado")
             print(f"Voz: {'ACTIVADA' if res['activado'] else 'DESACTIVADA'} | perfil: {res['perfil']}")
         elif accion in ("on", "off"):
-            res = peticion("POST", "/estado", {"activado": accion == "on"})
-            print(f"Voz: {'ACTIVADA' if res['activado'] else 'DESACTIVADA'}")
+            activado = accion == "on"
+            _estado_local_o_remoto(activado)
+            _ejecutar_bat("arrancar.bat" if activado else "detener.bat")
+            print(f"Voz: {'ACTIVADA' if activado else 'DESACTIVADA'} | {'servicios arrancados' if activado else 'todo detenido'}")
         elif accion in ("perfil", "voz"):
             if not args:
                 res = peticion("GET", "/salud")
@@ -60,8 +83,12 @@ def main(argv: list[str]) -> int:
             print(res.get("texto", ""))
         elif accion == "salir":
             print(peticion("POST", "/salir"))
+        elif accion == "limpiar-cache":
+            res = peticion("POST", "/limpiar-cache")
+            n = res.get("liberados", 0)
+            print(f"Modelos locales liberados: {n}")
         else:
-            print("Uso: voz [estado|on|off|perfil [nombre]|decir <frase>|escuchar <wav>|salir]")
+            print("Uso: voz [estado|on|off|perfil [nombre]|decir <frase>|escuchar <wav>|salir|limpiar-cache]")
             return 2
         return 0
     except (urllib.error.URLError, ConnectionError):

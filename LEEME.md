@@ -22,12 +22,15 @@ Por defecto **usas hex** (mantienes pulsada una tecla en hex, hablas y lo pasas
 a texto), tal como pediste. `entrada.json` deja abierto el camino al micro
 propio con push-to-talk:
 
-- `modo`: `"hex"` (actual) o `"propio"`.
-- `tecla`: tecla que mantienes pulsada para grabar (por defecto `f8`).
-- Para activar el micro propio: instala `requirements-opcional.txt`, cambia
-  `modo` a `"propio"` y ejecuta `micro.bat`. Funciona igual en TUI y Desktop:
-  graba mientras mantienes la tecla, transcribe en CPU (`faster-whisper`) y
-  pega el texto en el campo activo de OpenCode. No usa GPU ni VRAM.
+- `modo`: `"propio"` (actual) o `"hex"`.
+- `tecla`: tecla que usas para grabar (por defecto `alt` izquierda).
+- El micro propio está activo por defecto: instala `requirements-opcional.txt`
+  (ya instalado), ejecuta `micro.bat` y mantén pulsada ALT mientras hablas.
+  Al soltar, el texto se transcribe en CPU (`faster-whisper`) y se pega en
+  OpenCode. El envío automático con Enter está en pruebas; por ahora pulsa
+  Enter tú para enviar el mensaje. No usa GPU ni VRAM.
+- Si prefieres volver a hex (app externa), cambia `"modo"` a `"hex"` en
+  `entrada.json`.
 
 ## Salida de voz (habla el agente)
 
@@ -59,14 +62,17 @@ Cada agente tiene su voz en el bloque `"agentes"` de `perfiles.json`
 - `voz_servidor.py`: servidor local en `127.0.0.1:17890` (`/salud`, `/estado`,
   `/hablar`, `/escuchar`, `/salir`). Solo escucha en localhost.
 - `voz_cli.py` + `voz.bat`: `estado`, `on`, `off`, `perfil [nombre]`,
-  `decir <frase>`, `escuchar <wav>`, `salir`.
-- `arrancar.bat` / `detener.bat`: arrancar/apagar el servidor.
+  `decir <frase>`, `escuchar <wav>`, `salir`, `limpiar-cache`.
+- `arrancar.bat` / `detener.bat`: arrancar/apagar el servidor **y** el
+  push-to-talk propio si corresponde.
 - `plugin/server.js`: plugin de OpenCode 1.19.6 (hook `event` sobre
   `message.updated`, filtra `summary`, `error` y mensajes sin `completed`),
   más la herramienta opcional `hablar`.
 - `motor.py`: limpieza de texto (quita código, tablas y markdown), síntesis y
-  transcripción. En Windows reproduce con `reproducir.ps1` (reproductor nativo
-  WPF): `winsound.PlaySound` aceptaba el MP3 sin error pero no lo hacía sonar.
+  transcripción. Busca los modelos locales en `Voz/modelos/`.
+- `modelos/`: carpeta con los modelos de voz descargados (kokoro, whisper,
+  qwen3). Nunca se sube a git.
+- `reproducir.ps1`: reproductor nativo de Windows (WPF) para MP3/WAV.
 - `push_to_talk.py` + `micro.bat`: entrada de voz propia opcional.
 - `tests/test_voz.py`: tests con `unittest`.
 
@@ -75,6 +81,19 @@ Cada agente tiene su voz en el bloque `"agentes"` de `perfiles.json`
 Edge TTS corre en la nube y no toca la GPU. Los motores locales (`kokoro`,
 `qwen3`) y `faster-whisper` van **en CPU o bajo demanda** para no competir con
 Strata ni con ComfyUI/LM Studio (RX 7800 XT de 16 GB).
+
+## Modelos de voz (dónde están)
+
+Los modelos locales viven en `D:\proyectos\Voz\modelos/`:
+
+| Subcarpeta | Modelo | Tamaño |
+|------------|--------|--------|
+| `modelos/kokoro/cache` | Kokoro-82M | ~0,3 GB |
+| `modelos/whisper/cache` | faster-whisper base | ~0,1 GB |
+| `modelos/qwen3/cache` | Qwen3-TTS 12Hz-1.7B VoiceDesign | ~4,2 GB |
+
+Nunca se suben a git (están en `.gitignore`). El código busca primero en
+`Voz/modelos/`; si no están, usa la caché de HuggingFace de Windows.
 
 ## Verificación
 

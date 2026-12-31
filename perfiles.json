@@ -68,8 +68,8 @@
       "motor": "qwen3",
       "modelo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
       "device": "cpu",
-      "instruccion": "Habla en español de España con acento andaluz suave, voz cálida, tono pausado y carácter amable y sereno.",
-      "descripcion": "Local a medida: acento y carácter describibles en lenguaje natural (~2-4 GB, bajo demanda)"
+      "instruccion": "Habla en español de España con voz femenina joven, clara y natural, ni demasiado infantil ni demasiado adulta, tono conversacional y cercano, como si hablaras con un amigo. Pronuncia bien para que se te entienda claramente, sin exagerar el acento ni la entonación de dibujo animado.",
+      "descripcion": "Local a medida: voz femenina joven, clara y natural, término medio entre adulto e infantil (~2-4 GB, bajo demanda)"
     }
   },
   "agentes": {

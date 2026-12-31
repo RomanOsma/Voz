@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,6 +27,10 @@ import motor
 
 PUERTO = int(os.environ.get("VOZ_PUERTO", "17890"))
 MAX_BODY = 12 * 1024 * 1024
+
+_ultimo_lock = threading.Lock()
+_ultimo_audio: dict | None = None
+_ultimo_id = 0
 
 
 class Manejador(BaseHTTPRequestHandler):
@@ -61,7 +66,38 @@ class Manejador(BaseHTTPRequestHandler):
             })
         if self.path == "/estado":
             return self._json(200, {"ok": True, **motor.leer_estado()})
+        if self.path == "/ultimo":
+            with _ultimo_lock:
+                if _ultimo_audio is None:
+                    return self._json(200, {"ok": True, "vacio": True})
+                return self._json(200, {"ok": True, "vacio": False, **_ultimo_audio})
+        if self.path.startswith("/"):
+            ruta_relativa = self.path.lstrip("/").split("?")[0]
+            archivo = (Path(__file__).resolve().parent / ruta_relativa).resolve()
+            raiz = Path(__file__).resolve().parent
+            if archivo.is_file() and raiz in archivo.parents:
+                return self._enviar_archivo(archivo)
         return self._json(404, {"ok": False, "error": "Ruta no encontrada"})
+
+    def _enviar_archivo(self, ruta: Path) -> None:
+        ext = ruta.suffix.lower()
+        tipos = {
+            ".html": "text/html; charset=utf-8",
+            ".htm": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".ico": "image/x-icon",
+        }
+        contenido = ruta.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", tipos.get(ext, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(contenido)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(contenido)
 
     def do_POST(self) -> None:
         try:
@@ -75,6 +111,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, **motor.guardar_estado(cambios)})
 
             if self.path == "/hablar":
+                global _ultimo_audio, _ultimo_id
                 estado = motor.leer_estado()
                 if not estado["activado"]:
                     return self._json(200, {"ok": True, "omitido": "desactivado"})
@@ -82,21 +119,38 @@ class Manejador(BaseHTTPRequestHandler):
                 if not texto:
                     return self._json(200, {"ok": True, "omitido": "sin_texto_legible"})
                 nombre, perfil = motor.resolver_perfil(datos.get("perfil"), datos.get("agente"))
-                salida = Path(tempfile_dir()) / f"voz_{threading.get_ident()}.mp3"
+                extension = ".wav" if perfil.get("motor") in ("kokoro", "qwen3") else ".mp3"
+                salida = Path(tempfile_dir()) / f"voz_{threading.get_ident()}{extension}"
                 motor.sintetizar_sync(texto, perfil, salida)
                 if datos.get("reproducir", True):
                     threading.Thread(target=motor.reproducir, args=(salida,), daemon=True).start()
+                audio_b64 = audio_to_base64(str(salida))
+                mime = "audio/wav" if extension == ".wav" else "audio/mpeg"
+                with _ultimo_lock:
+                    _ultimo_id += 1
+                    _ultimo_audio = {
+                        "id": _ultimo_id,
+                        "perfil": nombre,
+                        "motor": perfil["motor"],
+                        "texto": texto,
+                        "audio_base64": audio_b64,
+                        "mime": mime,
+                        "ts": time.time(),
+                    }
                 return self._json(200, {
                     "ok": True,
                     "perfil": nombre,
                     "motor": perfil["motor"],
                     "texto": texto,
                     "audio": str(salida),
+                    "audio_base64": audio_b64,
+                    "mime": mime,
+                    "id": _ultimo_id,
                 })
 
             if self.path == "/escuchar":
                 crudo = base64.b64decode(datos.get("audio_base64", ""))
-                texto = motor.transcribir(crudo, str(datos.get("modelo", "small")))
+                texto = motor.transcribir(crudo, {"modelo_whisper": datos.get("modelo", "small")})
                 return self._json(200, {"ok": True, "texto": texto})
 
             if self.path == "/salir":
@@ -104,6 +158,10 @@ class Manejador(BaseHTTPRequestHandler):
                 if servidor_activo is not None:
                     threading.Thread(target=servidor_activo.shutdown, daemon=True).start()
                 return
+
+            if self.path == "/limpiar-cache":
+                resultado = motor.limpiar_cache()
+                return self._json(200, {"ok": True, **resultado})
 
             return self._json(404, {"ok": False, "error": "Ruta no encontrada"})
         except (ValueError, KeyError, json.JSONDecodeError) as e:
@@ -120,13 +178,21 @@ def tempfile_dir() -> str:
     return str(ruta)
 
 
+def audio_to_base64(path: str) -> str:
+    """Lee un archivo de audio y lo devuelve como base64 (string)."""
+    if not Path(path).is_file():
+        return ""
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode("ascii")
+
+
 servidor_activo: ThreadingHTTPServer | None = None
 
 
 def main() -> None:
     global servidor_activo
-    servidor_activo = ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador)
-    print(f"[voz] Servidor escuchando en http://127.0.0.1:{PUERTO}", flush=True)
+    servidor_activo = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
+    print(f"[voz] Servidor escuchando en http://0.0.0.0:{PUERTO}", flush=True)
     try:
         servidor_activo.serve_forever()
     except KeyboardInterrupt:

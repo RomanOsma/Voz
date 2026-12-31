@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Última respuesta de voz</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 1.5rem; background: #f5f5f5; color: #222; }
+    .caja { background: #fff; border-radius: 8px; padding: 1rem; max-width: 640px; margin: 0 auto; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    h1 { font-size: 1.2rem; margin-top: 0; }
+    .estado { font-size: 0.95rem; color: #444; }
+    .ok { color: #1a7f37; }
+    .error { color: #b42318; }
+    button { padding: 0.6rem 1rem; cursor: pointer; font-size: 1rem; margin-top: 0.75rem; }
+    audio { width: 100%; margin-top: 0.75rem; }
+    #texto { font-size: 0.9rem; color: #555; margin-top: 0.75rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="caja">
+    <h1>Última respuesta de voz</h1>
+    <div id="estado" class="estado">Cargando...</div>
+    <audio id="reproduccion" controls></audio>
+    <button id="otra" type="button">Escuchar de nuevo</button>
+    <div id="texto"></div>
+  </div>
+
+  <script>
+    const audioEl = document.getElementById('reproduccion');
+    const estadoEl = document.getElementById('estado');
+    const textoEl = document.getElementById('texto');
+    let blobUrl = null;
+
+    function setEstado(msg, tipo) {
+      estadoEl.textContent = msg;
+      estadoEl.className = 'estado' + (tipo ? ' ' + tipo : '');
+    }
+
+    function preparar(json) {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      const bin = atob(json.audio_base64 || '');
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      blobUrl = URL.createObjectURL(new Blob([bytes], { type: json.mime || 'audio/mpeg' }));
+      audioEl.src = blobUrl;
+      textoEl.textContent = json.texto || '';
+      setEstado('Reproduciendo respuesta #' + json.id + ' (' + (json.perfil || 'voz') + ')', 'ok');
+      return audioEl.play().catch(() => {
+        setEstado('Pulsa el botón Play para escuchar la respuesta #' + json.id, 'error');
+      });
+    }
+
+    async function cargar() {
+      try {
+        const res = await fetch('/ultimo', { cache: 'no-store' });
+        const json = await res.json();
+        if (!json.ok || json.vacio || !json.audio_base64) {
+          setEstado('Todavía no hay ninguna respuesta de voz grabada.', 'error');
+          return;
+        }
+        await preparar(json);
+      } catch (e) {
+        setEstado('No se pudo conectar al servidor de voz: ' + e, 'error');
+      }
+    }
+
+    document.getElementById('otra').addEventListener('click', () => {
+      if (audioEl.src) audioEl.play().catch(() => setEstado('Pulsa Play.', 'error'));
+    });
+
+    cargar();
+  </script>
+</body>
+</html>

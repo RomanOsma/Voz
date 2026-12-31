@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voz del agente (Voz)</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 1.5rem; background: #f5f5f5; color: #222; }
+    h1 { text-align: center; margin-bottom: 0.5rem; }
+    .caja { background: #fff; border-radius: 8px; padding: 1rem; max-width: 720px; margin: 0 auto 1rem auto; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .fila { display: flex; gap: 0.75rem; margin-bottom: 0.75rem; align-items: center; flex-wrap: wrap; }
+    input[type="text"], textarea { flex: 1; padding: 0.6rem; font-size: 1rem; }
+    textarea { width: 100%; min-height: 90px; box-sizing: border-box; }
+    button { padding: 0.6rem 1rem; cursor: pointer; font-size: 1rem; }
+    #escuchar { display: none; background: #1a7f37; color: #fff; border: none; font-weight: bold; padding: 0.8rem 1.4rem; }
+    #reproduccion { width: 100%; margin-top: 0.5rem; }
+    .estado { font-size: 0.95rem; color: #444; margin-top: 0.5rem; }
+    .ok { color: #1a7f37; }
+    .error { color: #b42318; }
+    label { font-size: 0.95rem; }
+    .peque { font-size: 0.85rem; color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Voz del agente</h1>
+
+  <div class="caja">
+    <div class="fila">
+      <label><input type="checkbox" id="auto" checked> Auto (escuchar respuestas del agente)</label>
+    </div>
+    <div class="fila">
+      <label for="ip">Servidor (IP del PC):</label>
+      <input type="text" id="ip" value="" placeholder="192.168.1.16">
+    </div>
+    <div id="estadoAuto" class="estado">Modo auto activado. Esperando respuestas...</div>
+    <button id="escuchar" type="button">▶ Escuchar ahora</button>
+    <div class="peque">Abre esta página en el móvil y déjala abierta. Cuando el agente responda en OpenCode, sonará aquí.</div>
+  </div>
+
+  <div class="caja">
+    <div class="fila" style="display:block;">
+      <label for="mensaje"><strong>Manual:</strong> pega o escribe un texto y pulsa Hablar</label>
+      <textarea id="mensaje" placeholder="Escribe o pega aquí la respuesta..."></textarea>
+    </div>
+    <div class="fila">
+      <button id="boton">Hablar</button>
+      <button id="probar" type="button">Probar conexión</button>
+      <button id="recuperar" type="button">Reproducir último</button>
+    </div>
+    <audio id="reproduccion" controls></audio>
+    <div id="estadoManual" class="estado"></div>
+  </div>
+
+  <script>
+    const audioEl = document.getElementById('reproduccion');
+    const estadoAuto = document.getElementById('estadoAuto');
+    const estadoManual = document.getElementById('estadoManual');
+    const autoEl = document.getElementById('auto');
+    const ipEl = document.getElementById('ip');
+    const botonEscuchar = document.getElementById('escuchar');
+    let ultimoId = Number(localStorage.getItem('voz_ultimo_id') || '0');
+    let ultimoEnCola = 0;
+    const cola = [];
+    let reproduciendo = false;
+
+    function host() {
+      const v = ipEl.value.trim();
+      if (v) return v;
+      if (window.location.hostname) return window.location.hostname;
+      return '127.0.0.1';
+    }
+
+    function baseUrl() {
+      return `http://${host()}:17890`;
+    }
+
+    function setEstado(el, msg, tipo) {
+      el.textContent = msg;
+      el.className = 'estado' + (tipo ? ' ' + tipo : '');
+    }
+
+    function prepararAudio(audioBase64, mime) {
+      const bin = atob(audioBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime || 'audio/mpeg' });
+      audioEl.src = URL.createObjectURL(blob);
+      return audioEl.play();
+    }
+
+    // Cola: un mensaje nuevo nunca corta el que se está escuchando.
+    function reproducirSiguiente() {
+      if (reproduciendo || cola.length === 0) return;
+      const json = cola[0];
+      reproduciendo = true;
+      setEstado(estadoAuto, 'Reproduciendo respuesta (#' + json.id + ')...', 'ok');
+      prepararAudio(json.audio_base64, json.mime || 'audio/mpeg').then(() => {
+        cola.shift();
+        reproduciendo = false;
+        ultimoId = Math.max(ultimoId, json.id);
+        localStorage.setItem('voz_ultimo_id', String(ultimoId));
+        botonEscuchar.style.display = 'none';
+        setEstado(estadoAuto, 'Escuchando #' + json.id + '. Esperando la siguiente.', 'ok');
+      }).catch(() => {
+        // Android bloquea play() al abrir la pagina desde otra app: pedir un toque.
+        reproduciendo = false;
+        botonEscuchar.style.display = 'inline-block';
+        setEstado(estadoAuto, 'Android pide un toque para sonar. Pulsa «Escuchar ahora».', 'error');
+      });
+    }
+
+    audioEl.addEventListener('ended', () => {
+      reproduciendo = false;
+      reproducirSiguiente();
+    });
+
+    async function hablarManual() {
+      const texto = document.getElementById('mensaje').value.trim();
+      if (!texto) {
+        setEstado(estadoManual, 'Escribe una frase primero.', 'error');
+        return;
+      }
+      setEstado(estadoManual, 'Generando voz...');
+      try {
+        const res = await fetch(baseUrl() + '/hablar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ texto, reproducir: false })
+        });
+        const json = await res.json();
+        if (!json.ok) {
+          setEstado(estadoManual, 'Error: ' + (json.error || 'desconocido'), 'error');
+          return;
+        }
+        if (json.omitido) {
+          setEstado(estadoManual, 'Omitido: ' + json.omitido, 'error');
+          return;
+        }
+        await prepararAudio(json.audio_base64, json.mime || (String(json.audio || '').endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav'));
+        setEstado(estadoManual, 'Reproduciendo (' + (json.perfil || 'perfil') + ').', 'ok');
+      } catch (e) {
+        setEstado(estadoManual, 'No se pudo contactar al servidor: ' + e, 'error');
+      }
+    }
+
+    async function probarConexion() {
+      setEstado(estadoManual, 'Probando conexión...');
+      try {
+        const res = await fetch(baseUrl() + '/salud');
+        const json = await res.json();
+        if (json.ok) {
+          setEstado(estadoManual, 'Conectado. Perfil activo: ' + (json.estado && json.estado.perfil ? json.estado.perfil : 'desconocido'), 'ok');
+        } else {
+          setEstado(estadoManual, 'El servidor respondió con error.', 'error');
+        }
+      } catch (e) {
+        setEstado(estadoManual, 'No se pudo conectar: ' + e, 'error');
+      }
+    }
+
+    async function revisarUltimo(forzar = false) {
+      if (!autoEl.checked) return;
+      try {
+        const res = await fetch(baseUrl() + '/ultimo', { cache: 'no-store' });
+        const json = await res.json();
+        if (!json.ok || json.vacio || !json.id || !json.audio_base64) return;
+        if (!forzar && json.id <= ultimoId) return;
+        if (cola.some((x) => x.id === json.id)) return;
+        if (forzar && json.id <= ultimoEnCola) return;
+        ultimoEnCola = Math.max(ultimoEnCola, json.id);
+        cola.push(json);
+        reproducirSiguiente();
+      } catch (e) {
+        setEstado(estadoAuto, 'Sin conexión con el servidor de voz (' + host() + ').', 'error');
+      }
+    }
+
+    async function reproducirUltimo() {
+      setEstado(estadoManual, 'Buscando última respuesta...');
+      try {
+        const res = await fetch(baseUrl() + '/ultimo', { cache: 'no-store' });
+        const json = await res.json();
+        if (!json.ok || json.vacio || !json.audio_base64) {
+          setEstado(estadoManual, 'Todavía no hay ninguna respuesta guardada.', 'error');
+          return;
+        }
+        await prepararAudio(json.audio_base64, json.mime || 'audio/mpeg');
+        ultimoId = Math.max(ultimoId, json.id);
+        localStorage.setItem('voz_ultimo_id', String(ultimoId));
+        setEstado(estadoManual, 'Reproduciendo última respuesta (#' + json.id + ').', 'ok');
+      } catch (e) {
+        setEstado(estadoManual, 'No se pudo conectar: ' + e, 'error');
+      }
+    }
+
+    async function consultarEstado() {
+      try {
+        const res = await fetch(baseUrl() + '/estado', { cache: 'no-store' });
+        const json = await res.json();
+        if (json.ok && json.activado === false) {
+          autoEl.checked = false;
+          setEstado(estadoAuto, 'Voz DESACTIVADA. Usa /voz on o arrancar.bat para activarla.', 'error');
+        }
+      } catch (e) {
+        // Si el servidor esta parado, el polling ya mostrara el aviso.
+      }
+    }
+
+    document.getElementById('boton').addEventListener('click', hablarManual);
+    document.getElementById('probar').addEventListener('click', probarConexion);
+    document.getElementById('recuperar').addEventListener('click', reproducirUltimo);
+    botonEscuchar.addEventListener('click', reproducirSiguiente);
+    // Un toque en cualquier parte de la pagina reintenta la reproduccion bloqueada.
+    document.addEventListener('pointerdown', () => {
+      if (cola.length > 0 && !reproduciendo) reproducirSiguiente();
+    });
+
+    autoEl.addEventListener('change', () => {
+      if (autoEl.checked) {
+        setEstado(estadoAuto, 'Modo auto activado. Esperando respuestas...', 'ok');
+        revisarUltimo(true);
+      } else {
+        setEstado(estadoAuto, 'Modo auto desactivado.', '');
+      }
+    });
+
+    if (window.location.hostname) {
+      ipEl.value = window.location.hostname;
+    } else {
+      ipEl.value = '192.168.1.16';
+    }
+
+    async function iniciar() {
+      await consultarEstado();
+      revisarUltimo(true);
+    }
+
+    setInterval(() => revisarUltimo(false), 2000);
+    iniciar();
+  </script>
+</body>
+</html>
