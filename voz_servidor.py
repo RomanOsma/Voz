@@ -115,10 +115,11 @@ class Manejador(BaseHTTPRequestHandler):
                 estado = motor.leer_estado()
                 if not estado["activado"]:
                     return self._json(200, {"ok": True, "omitido": "desactivado"})
-                texto = motor.humanizar_texto(motor.limpiar_texto(str(datos.get("texto", ""))))
-                if not texto:
+                limpio = motor.limpiar_texto(str(datos.get("texto", "")))
+                if not limpio:
                     return self._json(200, {"ok": True, "omitido": "sin_texto_legible"})
                 nombre, perfil = motor.resolver_perfil(datos.get("perfil"), datos.get("agente"))
+                texto = motor.humanizar_texto(limpio, modo=perfil)
                 extension = ".wav" if perfil.get("motor") in ("kokoro", "qwen3") else ".mp3"
                 salida = Path(tempfile_dir()) / f"voz_{threading.get_ident()}{extension}"
                 motor.sintetizar_sync(texto, perfil, salida)

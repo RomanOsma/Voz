@@ -71,6 +71,14 @@
     }
 
     function baseUrl() {
+      // Mismo origen si el campo Servidor coincide con el host actual:
+      // funciona igual en LAN (http :17890) que tras Tailscale Serve
+      // (https :443), donde una llamada http quedaría bloqueada.
+      const manual = ipEl.value.trim();
+      const loc = window.location;
+      if ((!manual || manual === loc.hostname) && loc.origin && loc.origin !== 'null') {
+        return loc.origin;
+      }
       return `http://${host()}:17890`;
     }
 

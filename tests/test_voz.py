@@ -83,6 +83,36 @@ class PruebasMotor(unittest.TestCase):
         self.assertIn("¿vale?", resultado)
         self.assertEqual(motor.humanizar_texto("Las 12:30 están bien"), "Las 12:30 están bien")
 
+    def test_humanizar_quita_muletillas_trabadas(self):
+        resultado = motor.humanizar_texto(
+            "Cabe destacar que el puerto 17890 responde, y es importante señalar que Tailscale estaba parado. "
+            "En conclusión, lo dejamos así.",
+            modo="amiga",
+        )
+        self.assertTrue(resultado.startswith("El puerto 17890 responde"))
+        self.assertNotIn("Cabe destacar", resultado)
+        self.assertNotIn("es importante señalar", resultado.lower())
+        self.assertNotIn("En conclusión", resultado)
+        self.assertIn("Lo dejamos así.", resultado)
+
+    def test_humanizar_modo_amiga_parte_frases_largas_y_claro_no(self):
+        texto = (
+            "Arranqué el servidor local de voz, comprobé el puerto 17890 con calma, "
+            "y después probé la página desde el móvil para ver si el audio sonaba bien y sin cortes raros."
+        )
+        self.assertGreater(len(texto), 140)
+        amiga = motor.humanizar_texto(texto, modo="amiga")
+        claro = motor.humanizar_texto(texto, modo="claro")
+        self.assertIn(". Y después", amiga)
+        self.assertNotIn(". Y después", claro)
+
+    def test_perfiles_definen_modo_humanizar(self):
+        data = motor.cargar_perfiles()
+        self.assertEqual(data["perfiles"]["ximena-amiga"]["humanizar_modo"], "amiga")
+        self.assertEqual(data["perfiles"]["alvaro-claro"]["humanizar_modo"], "claro")
+        self.assertEqual(motor.modo_humanizar(data["perfiles"]["ximena-amiga"]), "amiga")
+        self.assertEqual(motor.modo_humanizar({}), "claro")
+
     def test_entrada_por_defecto_es_propio_con_alt(self):
         with (RAIZ / "entrada.json").open("r", encoding="utf-8") as f:
             cfg = json.load(f)
@@ -173,6 +203,13 @@ class PruebasServidor(unittest.TestCase):
         self.assertEqual(res["perfil"], "dalia-mexicana")
         self.assertEqual(res["texto"], "Hola Román")
         motor.reproducir.assert_not_called()
+
+    def test_hablar_aplica_modo_del_perfil(self):
+        self._post("/estado", {"activado": True, "perfil": "alvaro-claro"})
+        res = self._post("/hablar", {"texto": "En conclusión, Román, el puerto responde.", "reproducir": False})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["perfil"], "alvaro-claro")
+        self.assertEqual(res["texto"], "Román, el puerto responde.")
 
     def test_hablar_omite_texto_sin_prosa(self):
         res = self._post("/hablar", {"texto": "```js\nconsole.log(1)\n```"})

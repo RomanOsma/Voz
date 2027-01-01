@@ -104,7 +104,7 @@ El código (`motor.py`) busca primero en `Voz/modelos/<motor>/cache`; si no est�
 4. `voz_servidor.py`:
    - Comprueba que la voz esté activada (`/estado`).
    - Limpia el texto (`motor.limpiar_texto`: quita código, rutas, markdown, tablas).
-   - Humaniza el texto (`motor.humanizar_texto`: quita fórmulas robóticas, suaviza signos).
+   - Humaniza el texto (`motor.humanizar_texto`: quita fórmulas robóticas y muletillas, suaviza signos y parte frases largas; modo `amiga` o `claro` según `humanizar_modo` del perfil, en local y sin reescribir el contenido).
    - Sintetiza con el motor del perfil (Edge TTS por defecto; Kokoro/Qwen3 si corresponde).
    - Guarda MP3 o WAV y lo reproduce con `reproducir.ps1` (WPF nativo, salida por defecto de Windows).
 5. Tú oyes la respuesta por los altavoces/cascos por defecto de Windows.

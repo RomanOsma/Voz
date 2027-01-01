@@ -106,26 +106,104 @@ def limpiar_texto(texto: str, max_caracteres: int = MAX_CARACTERES) -> str:
     return s
 
 
-def humanizar_texto(texto: str) -> str:
+_FRASES_DISCURSO = (
+    "cabe destacar|cabe señalar|es importante señalar|es importante destacar|"
+    "es importante tener en cuenta|hay que tener en cuenta|"
+    "vale la pena señalar|vale la pena destacar|en conclusión|en resumen|"
+    "en definitiva|para concluir|por otro lado|por otra parte|"
+    "por supuesto|claro que sí"
+)
+_FRASES_SOLO_INICIO = "muy bien|perfecto|excelente|de acuerdo|a continuación"
+_LIMITE_FRASE = {"amiga": 120, "claro": 170}
+
+
+def modo_humanizar(perfil: dict | None) -> str:
+    """Modo de humanizado de un perfil: 'amiga' (conversacional) o 'claro'."""
+    if not isinstance(perfil, dict):
+        return "claro"
+    modo = str(perfil.get("humanizar_modo") or perfil.get("estilo") or "").lower()
+    return "amiga" if "amiga" in modo else "claro"
+
+
+def _normalizar_modo(modo) -> str:
+    if isinstance(modo, dict):
+        return modo_humanizar(modo)
+    return "amiga" if "amiga" in str(modo or "").lower() else "claro"
+
+
+def _subir_letra(texto: str, indice: int) -> str:
+    if 0 <= indice < len(texto):
+        return texto[:indice] + texto[indice].upper() + texto[indice + 1:]
+    return texto
+
+
+def _quitar_muletillas(s: str) -> str:
+    # Al inicio de frase: se quita la muletilla y se sube la letra siguiente.
+    patron_inicio = re.compile(
+        r"(?i)(^|[.!?]\s+)(?:"
+        + _FRASES_DISCURSO
+        + "|"
+        + _FRASES_SOLO_INICIO
+        + r")\b(?:\s+que)?\s*[,.:]?\s+(?P<letra>[A-Za-zÁÉÍÓÚÜÑáéíóúüñ])"
+    )
+    s = patron_inicio.sub(lambda m: m.group(1) + m.group("letra").upper(), s)
+    # En mitad de frase: solo marcadores de discurso, sin tocar adjetivos.
+    patron_medio = re.compile(
+        r"(?i)\b(?:"
+        + _FRASES_DISCURSO
+        + r")\b(?:\s+que)?\s*[,.:]?\s*"
+    )
+    return patron_medio.sub("", s)
+
+
+def _partir_frase_larga(frase: str, maximo: int) -> str:
+    while len(frase) > maximo:
+        # Corte preferido: una conjunción coordinante tras una coma.
+        m = re.search(r"(?i),\s+(y|pero|así que)\s+", frase[maximo // 2:])
+        if m:
+            corte = maximo // 2 + m.start(1)
+            frase = frase[: maximo // 2 + m.start()] + ". " + _subir_letra(
+                frase[corte:], 0
+            )
+            continue
+        # Si no hay conjunción, partir en la última coma que quepa.
+        corte = frase.rfind(",", maximo // 2, maximo)
+        if corte == -1:
+            break
+        frase = frase[:corte] + ". " + _subir_letra(frase[corte + 1:].lstrip(), 0)
+    return frase
+
+
+def _partir_frases_largas(s: str, maximo: int) -> str:
+    partes = re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÜÑ¿¡])", s)
+    return " ".join(
+        _partir_frase_larga(p.strip(), maximo) for p in partes if p.strip()
+    )
+
+
+def humanizar_texto(texto: str, modo=None) -> str:
     """Da un ritmo mas conversacional al texto antes de pronunciarlo.
 
     No inventa ni cambia el contenido: solo quita formulas rigidas y suaviza
     los signos que hacen que el TTS suene a lectura (dos puntos, guiones).
+
+    Modos (inspirados en los estilos de los humanizadores web, pero en
+    local y sin reescribir): ``amiga`` parte antes las frases largas para
+    un tono cercano; ``claro`` conserva frases mas largas y ordenadas.
     """
     if not texto:
         return ""
+    limite = _LIMITE_FRASE[_normalizar_modo(modo)]
     s = re.sub(r"(?<!\d):(?!\d)", ",", texto)
     s = re.sub(r"[;—–]", ",", s)
     s = re.sub(r"!{2,}", "!", s)
     s = re.sub(r"\?{2,}", "?", s)
     s = re.sub(r"\s*,\s*,+", ", ", s)
-    s = re.sub(
-        r"(?i)^(por supuesto|muy bien|perfecto|excelente|de acuerdo|a continuación|en resumen|claro que sí)[,.:]?\s+",
-        "",
-        s,
-    )
+    s = _quitar_muletillas(s)
+    s = re.sub(r"\s*,\s*,+", ", ", s)
     s = re.sub(r"\s+", " ", s).strip()
-    return s
+    s = _partir_frases_largas(s, limite)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 async def _sintetizar_edge(texto: str, perfil: dict, salida: Path) -> None:
